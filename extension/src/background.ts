@@ -1,0 +1,253 @@
+import type {
+  CaptureFrameResponse,
+  SeekWaitResponse,
+  VideoState,
+  WindowCaptureStateResponse,
+} from "./types";
+
+type FrameEntry = {
+  frameId: number;
+  state: VideoState;
+  updatedAt: number;
+};
+
+const activeVideoFrames = new Map<number, FrameEntry>();
+const MIN_CAPTURE_INTERVAL_MS = 600;
+let lastCaptureAt = 0;
+
+async function captureTabThrottled(windowId: number): Promise<string> {
+  const elapsed = Date.now() - lastCaptureAt;
+  if (elapsed < MIN_CAPTURE_INTERVAL_MS) {
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, MIN_CAPTURE_INTERVAL_MS - elapsed)
+    );
+  }
+  lastCaptureAt = Date.now();
+  return chrome.tabs.captureVisibleTab(windowId, {
+    format: "jpeg",
+    quality: 85,
+  });
+}
+
+chrome.action.onClicked.addListener((tab) => {
+  if (!tab.id || !tab.url || tab.url.startsWith("chrome://")) return;
+  chrome.tabs
+    .sendMessage(tab.id, { type: "TOGGLE_DRAWER" }, { frameId: 0 })
+    .catch(() => {});
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  activeVideoFrames.delete(tabId);
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const tabId = sender.tab?.id;
+  const frameId = sender.frameId;
+
+  if (
+    message?.type === "VIDEO_STATE_REPORT" &&
+    tabId !== undefined &&
+    frameId !== undefined
+  ) {
+    const incoming = message.state as VideoState;
+    const prev = activeVideoFrames.get(tabId);
+    const now = Date.now();
+    const isSameFrame = prev?.frameId === frameId;
+    const prevIsStale = !prev || now - prev.updatedAt > 2000;
+
+    if (!incoming.found) {
+      if (isSameFrame) {
+        activeVideoFrames.delete(tabId);
+        chrome.tabs
+          .sendMessage(tabId, { type: "VIDEO_STATE_PUSH", state: null }, { frameId: 0 })
+          .catch(() => {});
+      }
+      return;
+    }
+
+    if (
+      isSameFrame ||
+      prevIsStale ||
+      incoming.rectArea >= (prev?.state.rectArea ?? 0)
+    ) {
+      activeVideoFrames.set(tabId, { frameId, state: incoming, updatedAt: now });
+      chrome.tabs
+        .sendMessage(tabId, { type: "VIDEO_STATE_PUSH", state: incoming }, { frameId: 0 })
+        .catch(() => {});
+    }
+    return;
+  }
+
+  if (message?.type === "GET_ACTIVE_VIDEO" && tabId !== undefined) {
+    const entry = activeVideoFrames.get(tabId);
+    const isFresh = entry && Date.now() - entry.updatedAt < 4000;
+    sendResponse(isFresh ? entry.state : null);
+    return;
+  }
+
+  if (message?.type === "SEEK_ACTIVE_VIDEO" && tabId !== undefined) {
+    const entry = activeVideoFrames.get(tabId);
+    if (entry) {
+      chrome.tabs
+        .sendMessage(
+          tabId,
+          { type: "SEEK_VIDEO", time: message.time },
+          { frameId: entry.frameId }
+        )
+        .catch(() => {});
+      sendResponse({ ok: true });
+    } else {
+      sendResponse({ ok: false });
+    }
+    return;
+  }
+
+  if (message?.type === "SET_ACTIVE_PAUSED" && tabId !== undefined) {
+    const entry = activeVideoFrames.get(tabId);
+    if (!entry) {
+      sendResponse({ ok: false });
+      return;
+    }
+    chrome.tabs
+      .sendMessage(
+        tabId,
+        { type: "SET_PAUSED", paused: Boolean(message.paused) },
+        { frameId: entry.frameId }
+      )
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message?.type === "CAPTURE_CURRENT_FRAME" && tabId !== undefined) {
+    const entry = activeVideoFrames.get(tabId);
+    if (!entry) {
+      sendResponse({
+        ok: false,
+        reason: "no-video",
+        message: "No active video detected on this tab.",
+      } satisfies CaptureFrameResponse);
+      return;
+    }
+    chrome.tabs
+      .sendMessage(
+        tabId,
+        { type: "CAPTURE_CURRENT_FRAME", maxWidth: message.maxWidth ?? 640 },
+        { frameId: entry.frameId }
+      )
+      .then((res) => sendResponse(res))
+      .catch((err) =>
+        sendResponse({
+          ok: false,
+          reason: "error",
+          message: err instanceof Error ? err.message : "Frame capture message failed.",
+        } satisfies CaptureFrameResponse)
+      );
+    return true;
+  }
+
+  if (message?.type === "SEEK_AND_WAIT" && tabId !== undefined) {
+    const entry = activeVideoFrames.get(tabId);
+    if (!entry) {
+      sendResponse({
+        ok: false,
+        message: "No active video detected on this tab.",
+      } satisfies SeekWaitResponse);
+      return;
+    }
+    chrome.tabs
+      .sendMessage(
+        tabId,
+        { type: "SEEK_AND_WAIT", time: message.time },
+        { frameId: entry.frameId }
+      )
+      .then((res) => sendResponse(res))
+      .catch((err) =>
+        sendResponse({
+          ok: false,
+          message: err instanceof Error ? err.message : "Seek request failed.",
+        } satisfies SeekWaitResponse)
+      );
+    return true;
+  }
+
+  if (message?.type === "PREPARE_WINDOW_CAPTURE" && tabId !== undefined) {
+    const entry = activeVideoFrames.get(tabId);
+    if (!entry) {
+      sendResponse({
+        ok: false,
+        message: "No active video detected on this tab.",
+      } satisfies WindowCaptureStateResponse);
+      return;
+    }
+    chrome.tabs
+      .sendMessage(
+        tabId,
+        { type: "PREPARE_WINDOW_CAPTURE" },
+        { frameId: entry.frameId }
+      )
+      .then((res) => sendResponse(res))
+      .catch((err) =>
+        sendResponse({
+          ok: false,
+          message: err instanceof Error ? err.message : "Prepare capture failed.",
+        } satisfies WindowCaptureStateResponse)
+      );
+    return true;
+  }
+
+  if (message?.type === "RESTORE_WINDOW_CAPTURE" && tabId !== undefined) {
+    const entry = activeVideoFrames.get(tabId);
+    if (!entry) {
+      sendResponse({ ok: false, message: "No active video detected on this tab." });
+      return;
+    }
+    chrome.tabs
+      .sendMessage(
+        tabId,
+        { type: "RESTORE_WINDOW_CAPTURE" },
+        { frameId: entry.frameId }
+      )
+      .then((res) => sendResponse(res))
+      .catch((err) =>
+        sendResponse({
+          ok: false,
+          message: err instanceof Error ? err.message : "Restore capture failed.",
+        })
+      );
+    return true;
+  }
+
+  if (message?.type === "SET_CAPTURE_OVERLAY_VISIBLE" && tabId !== undefined) {
+    const entry = activeVideoFrames.get(tabId);
+    if (!entry) {
+      sendResponse({ ok: false });
+      return;
+    }
+    chrome.tabs
+      .sendMessage(
+        tabId,
+        { type: "SET_CAPTURE_OVERLAY_VISIBLE", visible: Boolean(message.visible) },
+        { frameId: entry.frameId }
+      )
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (
+    message?.type === "CAPTURE_VISIBLE_TAB" &&
+    tabId !== undefined &&
+    sender.tab?.windowId !== undefined
+  ) {
+    captureTabThrottled(sender.tab.windowId)
+      .then((dataUrl) => sendResponse({ ok: true, dataUrl }))
+      .catch((err) =>
+        sendResponse({
+          ok: false,
+          message: err instanceof Error ? err.message : "Tab screenshot failed.",
+        })
+      );
+    return true;
+  }
+});
