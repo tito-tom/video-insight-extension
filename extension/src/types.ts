@@ -77,3 +77,72 @@ export type WhoDunnitContext = {
   transcriptLines: string[];
   activeTranscriptLine: string | null;
 };
+
+// --- Backend API types ---
+
+export type VisibilityLevel = "clear" | "partial" | "ambiguous";
+export type EventStatus = "accepted" | "needs_review" | "rejected";
+
+export type BackendFramePayload = {
+  frame_id: number;
+  timestamp_sec: number;
+  image_b64: string;
+};
+
+export type WindowAnalyzePayload = {
+  video_id?: string | null;
+  title: string;
+  source_url?: string | null;
+  window_index: number;
+  window_start_sec: number;
+  window_end_sec: number;
+  context_note?: string | null;
+  model?: string | null;
+  frames: BackendFramePayload[];
+};
+
+export type VlmModelOption = {
+  id: string;
+  label: string;
+};
+
+export type ModelsListResponse = {
+  default_model: string;
+  models: VlmModelOption[];
+};
+
+export type BackendEvent = {
+  id: number;
+  video_id: string;
+  window_id: number;
+  event_label: string;
+  visual_evidence: string;
+  start_sec: number;
+  end_sec: number;
+  evidence_frame_ids: number[];
+  visibility: VisibilityLevel;
+  self_confidence: number;
+  status: EventStatus;
+  filter_reason: string | null;
+  overlap_supported: boolean;
+  reviewer_note: string | null;
+  created_at: string;
+};
+
+export type WindowResultOut = {
+  window_id: number;
+  video_id: string;
+  window_index: number;
+  start_sec: number;
+  end_sec: number;
+  is_static: boolean;
+  mean_frame_diff: number;
+  has_notable_activity: boolean;
+  vlm_model?: string | null;
+  raw_refusal: string | null;
+  events: BackendEvent[];
+};
+
+export type BackendApiResponse<T> =
+  | { ok: true; data: T }
+  | { ok: false; status?: number; message: string };

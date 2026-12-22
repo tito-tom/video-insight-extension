@@ -1,9 +1,64 @@
 import type {
+  BackendApiResponse,
+  BackendEvent,
   CaptureFrameResponse,
+  ModelsListResponse,
   SeekWaitResponse,
   VideoState,
+  WindowAnalyzePayload,
   WindowCaptureStateResponse,
+  WindowResultOut,
 } from "./types";
+
+const BACKEND_BASE_URL = "http://127.0.0.1:8000";
+
+async function extractErrorDetail(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { detail?: unknown };
+    if (typeof body?.detail === "string") return body.detail;
+    if (Array.isArray(body?.detail)) {
+      return body.detail
+        .map((item) =>
+          typeof item === "object" && item && "msg" in item
+            ? String((item as { msg: unknown }).msg)
+            : JSON.stringify(item)
+        )
+        .join("; ");
+    }
+  } catch {
+    // Non-JSON response body
+  }
+  return res.statusText || `HTTP ${res.status}`;
+}
+
+async function backendFetch<T>(
+  path: string,
+  init?: RequestInit
+): Promise<BackendApiResponse<T>> {
+  try {
+    const res = await fetch(`${BACKEND_BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        message: await extractErrorDetail(res),
+      };
+    }
+    const data = (await res.json()) as T;
+    return { ok: true, data };
+  } catch {
+    return {
+      ok: false,
+      message: `Cannot reach backend at ${BACKEND_BASE_URL}. Is Docker running?`,
+    };
+  }
+}
 
 type FrameEntry = {
   frameId: number;
@@ -232,6 +287,43 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       )
       .then((res) => sendResponse(res))
       .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message?.type === "BACKEND_HEALTH") {
+    backendFetch<{ status: string }>("/health", { method: "GET" }).then(
+      sendResponse
+    );
+    return true;
+  }
+
+  if (message?.type === "BACKEND_LIST_MODELS") {
+    backendFetch<ModelsListResponse>("/api/v1/models", { method: "GET" }).then(
+      sendResponse
+    );
+    return true;
+  }
+
+  if (message?.type === "BACKEND_ANALYZE_WINDOW") {
+    const payload = message.payload as WindowAnalyzePayload;
+    backendFetch<WindowResultOut>("/api/v1/windows/analyze", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === "BACKEND_REVIEW_EVENT") {
+    const eventId = Number(message.eventId);
+    const status = String(message.status);
+    const reviewerNote =
+      typeof message.reviewerNote === "string"
+        ? message.reviewerNote
+        : undefined;
+    backendFetch<BackendEvent>(`/api/v1/events/${eventId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, reviewer_note: reviewerNote }),
+    }).then(sendResponse);
     return true;
   }
 

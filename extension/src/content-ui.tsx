@@ -8,6 +8,7 @@ import {
 } from "react";
 
 import { createRoot } from "react-dom/client";
+import { analyzeWindow, checkBackendHealth, fetchModels } from "./api";
 import { captureSingleFrame, captureWindowFrames } from "./capture";
 import drawerStyles from "./drawer.css?inline";
 import { getFrameBudget, type FramePreset } from "./frameBudget";
@@ -16,13 +17,27 @@ import type {
   CapturedFrame,
   Mode,
   VideoState,
+  VlmModelOption,
   WhoDunnitContext,
+  WindowResultOut,
 } from "./types";
 
 import { readWhoDunnitContext } from "./whodunnit-context";
  
 const HOST_ID = "video-insight-assistant-host";
 const POS_STORAGE_KEY = `video-insight-pos:${window.location.hostname}`;
+const MODEL_STORAGE_KEY = "video-insight-selected-model";
+const FALLBACK_MODELS: VlmModelOption[] = [
+  { id: "qwen/qwen4-35b-a3b", label: "Qwen 4 35B A3B ($0.02/M)" },
+  { id: "qwen/qwen3.7-flash", label: "Qwen 3.7 Flash ($0.03/M)" },
+  { id: "qwen/qwen3-vl-30b-a3b-instruct", label: "Qwen 3 VL 30B ($0.15/M)" },
+  { id: "google/gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite ($0.10/M)" },
+  { id: "openai/gpt-4o-mini", label: "GPT-4o mini ($0.15/M)" },
+  { id: "nvidia/nemotron-3.5-super-vl:free", label: "Nemotron 3.5 Super VL (free)" },
+  { id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", label: "Nemotron 3 Nano Omni (free)" },
+  { id: "google/gemma-4-31b-it:free", label: "Gemma 4 31B (free)" },
+  { id: "google/gemma-4-26b-a4b-it:free", label: "Gemma 4 26B A4B (free)" },
+];
 const MARGIN = 8;
 const DRAG_THRESHOLD_PX = 4;
 
@@ -88,6 +103,21 @@ function DrawerApp() {
   const [showCaptured, setShowCaptured] = useState(false);
   const [selectedFrameId, setSelectedFrameId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [backendStatus, setBackendStatus] = useState<
+    "checking" | "online" | "offline"
+  >("checking");
+  const [models, setModels] = useState<VlmModelOption[]>(FALLBACK_MODELS);
+  const [selectedModel, setSelectedModel] = useState<string>(
+    FALLBACK_MODELS[0].id
+  );
+  const [analysisResult, setAnalysisResult] = useState<WindowResultOut | null>(
+    null
+  );
+  const [analyzedFrameTimestamps, setAnalyzedFrameTimestamps] = useState<
+    Record<number, number>
+  >({});
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [context, setContext] = useState<WhoDunnitContext | null>(null);
@@ -96,15 +126,36 @@ function DrawerApp() {
   const dragRef = useRef<DragState | null>(null);
   const posRef = useRef<Position | null>(null);
   const suppressClickRef = useRef(false);
+  const sessionVideoRef = useRef<{
+    url: string;
+    videoId: string;
+    nextWindowIndex: number;
+  } | null>(null);
 
   const refreshContext = useCallback(() => {
     setContext(readWhoDunnitContext());
   }, []);
 
-  // Restore saved position for this site
+  const refreshBackendHealth = useCallback(async () => {
+    setBackendStatus("checking");
+    const [healthRes, modelsRes] = await Promise.all([
+      checkBackendHealth(),
+      fetchModels(),
+    ]);
+    setBackendStatus(healthRes.ok ? "online" : "offline");
+    if (modelsRes.ok && modelsRes.data.models.length > 0) {
+      setModels(modelsRes.data.models);
+      setSelectedModel((prev) => {
+        const exists = modelsRes.data.models.some((m) => m.id === prev);
+        return exists ? prev : modelsRes.data.default_model;
+      });
+    }
+  }, []);
+
+  // Restore saved position and selected model
   useEffect(() => {
     chrome.storage?.local
-      ?.get(POS_STORAGE_KEY)
+      ?.get([POS_STORAGE_KEY, MODEL_STORAGE_KEY])
       .then((result) => {
         const saved = result?.[POS_STORAGE_KEY] as Position | undefined;
         if (
@@ -117,9 +168,20 @@ function DrawerApp() {
           posRef.current = saved;
           setPos(saved);
         }
+        const savedModel = result?.[MODEL_STORAGE_KEY];
+        if (typeof savedModel === "string" && savedModel.trim()) {
+          setSelectedModel(savedModel.trim());
+        }
       })
       .catch(() => {});
   }, []);
+
+  const handleModelChange = (nextModel: string) => {
+    setSelectedModel(nextModel);
+    chrome.storage?.local
+      ?.set({ [MODEL_STORAGE_KEY]: nextModel })
+      .catch(() => {});
+  };
 
   // Sync live video state + keyboard Escape
   useEffect(() => {
@@ -154,12 +216,12 @@ function DrawerApp() {
     };
   }, []);
 
-  // Refresh WhoDunnit context when drawer opens in WhoDunnit mode
+  // Refresh WhoDunnit context & backend health when drawer opens
   useEffect(() => {
-    if (open && isWhoDunnit) {
-      refreshContext();
-    }
-  }, [open, isWhoDunnit, refreshContext]);
+    if (!open) return;
+    if (isWhoDunnit) refreshContext();
+    refreshBackendHealth();
+  }, [open, isWhoDunnit, refreshContext, refreshBackendHealth]);
 
   // Keep widget inside viewport when content height changes
   useLayoutEffect(() => {
@@ -169,7 +231,16 @@ function DrawerApp() {
       posRef.current = clamped;
       setPos(clamped);
     }
-  }, [open, pos, frames.length, showCaptured, selectedFrameId, hiddenForCapture]);
+  }, [
+    open,
+    pos,
+    frames.length,
+    showCaptured,
+    selectedFrameId,
+    analysisResult,
+    analyzing,
+    hiddenForCapture,
+  ]);
 
   // Keep widget inside viewport on window resize
   useEffect(() => {
@@ -366,6 +437,119 @@ function DrawerApp() {
     setErrorMsg("");
   };
 
+  const buildContextNote = (): string | null => {
+    if (!isWhoDunnit || mode !== "whodunnit" || !context) return null;
+    const parts: string[] = [];
+    const meta = [
+      context.day ? `Day ${context.day}` : null,
+      context.camera,
+      context.clockTime,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    if (meta) parts.push(meta);
+    if (context.activeTranscriptLine) {
+      parts.push(`Transcript: ${context.activeTranscriptLine}`);
+    }
+    return parts.length > 0 ? parts.join(" | ").slice(0, 1000) : null;
+  };
+
+  const handleAnalyzeFrames = async () => {
+    if (analyzing || busy || frames.length === 0) return;
+
+    setAnalyzing(true);
+    setErrorMsg("");
+    setStatusMsg(`Sending ${frames.length} frames to backend for VLM analysis...`);
+
+    const orderedFrames = [...frames].sort((a, b) => a.timestamp - b.timestamp);
+    const minTs = orderedFrames[0].timestamp;
+    const maxTs = orderedFrames[orderedFrames.length - 1].timestamp;
+    const frameTsMap: Record<number, number> = {};
+    const payloadFrames = orderedFrames.map((frame, idx) => {
+      frameTsMap[idx] = frame.timestamp;
+      return {
+        frame_id: idx,
+        timestamp_sec: Number(frame.timestamp.toFixed(2)),
+        image_b64: frame.dataUrl,
+      };
+    });
+
+    const currentUrl = video?.url || window.location.href;
+    const sameSession =
+      sessionVideoRef.current && sessionVideoRef.current.url === currentUrl;
+    const windowIndex = sameSession
+      ? sessionVideoRef.current!.nextWindowIndex
+      : 0;
+
+    try {
+      const res = await analyzeWindow({
+        video_id: sameSession ? sessionVideoRef.current!.videoId : null,
+        title: cleanTitle(video?.title || document.title) || "Browser capture",
+        source_url: currentUrl,
+        window_index: windowIndex,
+        window_start_sec: Number(Math.max(0, minTs).toFixed(2)),
+        window_end_sec: Number(Math.max(minTs, maxTs).toFixed(2)),
+        context_note: buildContextNote(),
+        model: selectedModel || null,
+        frames: payloadFrames,
+      });
+
+      if (!res.ok) {
+        setStatusMsg("");
+        setErrorMsg(
+          res.status ? `Backend error (${res.status}): ${res.message}` : res.message
+        );
+        if (!res.status) setBackendStatus("offline");
+        return;
+      }
+
+      setBackendStatus("online");
+      sessionVideoRef.current = {
+        url: currentUrl,
+        videoId: res.data.video_id,
+        nextWindowIndex: res.data.window_index + 1,
+      };
+      setAnalyzedFrameTimestamps(frameTsMap);
+      setAnalysisResult(res.data);
+
+      if (res.data.is_static) {
+        setStatusMsg(
+          `Window marked static (mean diff ${res.data.mean_frame_diff}) — VLM call skipped.`
+        );
+      } else if (res.data.raw_refusal) {
+        setStatusMsg("VLM refused to analyze this window.");
+      } else {
+        const modelTag = res.data.vlm_model ? ` · ${res.data.vlm_model}` : "";
+        setStatusMsg(
+          `Analysis complete: ${res.data.events.length} event${
+            res.data.events.length === 1 ? "" : "s"
+          } returned${modelTag}.`
+        );
+      }
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const copyText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    setCopiedId(key);
+    window.setTimeout(() => {
+      setCopiedId((prev) => (prev === key ? null : prev));
+    }, 1500);
+  };
+
   const totalKB = frames.reduce((sum, f) => sum + f.sizeKB, 0);
   const selectedFrame = frames.find((f) => f.id === selectedFrameId) ?? null;
 
@@ -391,6 +575,19 @@ function DrawerApp() {
             ⋮⋮
           </span>
           <span className="title">Video Insight</span>
+          <button
+            type="button"
+            className={`vi-api-pill ${backendStatus}`}
+            title="Click to check backend connection (http://127.0.0.1:8000)"
+            onClick={refreshBackendHealth}
+          >
+            <span className="vi-api-dot" />
+            {backendStatus === "online"
+              ? "API"
+              : backendStatus === "offline"
+                ? "Offline"
+                : "..."}
+          </button>
         </span>
         <span className="header-actions">
           {pos && (
@@ -421,6 +618,20 @@ function DrawerApp() {
         <option value="whodunnit">WhoDunnit Assist</option>
         <option value="learn">Learn Mode (YouTube)</option>
         <option value="generic">Generic Video</option>
+      </select>
+
+      <label className="label">Model</label>
+      <select
+        className="select"
+        value={selectedModel}
+        disabled={analyzing}
+        onChange={(e) => handleModelChange(e.target.value)}
+      >
+        {models.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label}
+          </option>
+        ))}
       </select>
 
       {errorMsg && <div className="error-bar">{errorMsg}</div>}
@@ -586,6 +797,17 @@ function DrawerApp() {
             </div>
           </div>
 
+          <button
+            type="button"
+            className="btn btn-primary vi-analyze-btn"
+            disabled={busy || analyzing}
+            onClick={handleAnalyzeFrames}
+          >
+            {analyzing
+              ? `Analyzing ${frames.length} frames...`
+              : `Analyze Frames (${frames.length})`}
+          </button>
+
           {showCaptured && (
             <>
               {selectedFrame && (
@@ -641,6 +863,128 @@ function DrawerApp() {
                 ))}
               </div>
             </>
+          )}
+        </div>
+      )}
+
+      {analysisResult && (
+        <div className="card">
+          <div className="card-head">
+            <span className="section-title">
+              Question Ideas ({analysisResult.events.length})
+            </span>
+            <div className="vi-captured-actions">
+              {analysisResult.events.length > 1 && (
+                <button
+                  type="button"
+                  className="vi-captured-toggle"
+                  onClick={() =>
+                    copyText(
+                      "all",
+                      analysisResult.events
+                        .map(
+                          (ev) =>
+                            `[${formatTime(ev.start_sec)}–${formatTime(
+                              ev.end_sec
+                            )}] ${ev.event_label}`
+                        )
+                        .join("\n")
+                    )
+                  }
+                >
+                  {copiedId === "all" ? "Copied!" : "Copy all"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setAnalysisResult(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+
+          {analysisResult.is_static && (
+            <div className="vi-result-note">
+              Static window detected — VLM call skipped.
+            </div>
+          )}
+
+          {analysisResult.raw_refusal && (
+            <div className="vi-result-warn">
+              VLM refusal: {analysisResult.raw_refusal}
+            </div>
+          )}
+
+          {!analysisResult.is_static &&
+            !analysisResult.raw_refusal &&
+            analysisResult.events.length === 0 && (
+              <div className="vi-result-note">
+                No notable moments found in this window.
+              </div>
+            )}
+
+          {analysisResult.events.length > 0 && (
+            <div className="vi-events-list">
+              {analysisResult.events.map((ev) => {
+                const copyKey = `ev-${ev.id}`;
+                return (
+                  <div className="vi-event-card" key={ev.id}>
+                    <div className="vi-event-head">
+                      <span className="vi-event-label">{ev.event_label}</span>
+                      <button
+                        type="button"
+                        className={`vi-copy-btn${
+                          copiedId === copyKey ? " copied" : ""
+                        }`}
+                        title="Copy question idea"
+                        onClick={() => copyText(copyKey, ev.event_label)}
+                      >
+                        {copiedId === copyKey ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+
+                    <div className="vi-event-evidence">{ev.visual_evidence}</div>
+
+                    <div className="vi-event-footer">
+                      <button
+                        type="button"
+                        className="ts-link"
+                        title="Jump video to event start"
+                        onClick={() => seekTo(ev.start_sec)}
+                      >
+                        {formatTime(ev.start_sec)}–{formatTime(ev.end_sec)}
+                      </button>
+
+                      <div className="vi-evidence-ids">
+                        {ev.evidence_frame_ids.map((fid) => {
+                          const ts = analyzedFrameTimestamps[fid];
+                          return (
+                            <button
+                              key={fid}
+                              type="button"
+                              className="vi-frame-id-pill"
+                              disabled={ts === undefined}
+                              title={
+                                ts !== undefined
+                                  ? `Seek to frame #${fid} (${formatTime(ts)})`
+                                  : `Frame #${fid}`
+                              }
+                              onClick={() => {
+                                if (ts !== undefined) seekTo(ts);
+                              }}
+                            >
+                              F{fid}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
