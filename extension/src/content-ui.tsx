@@ -126,11 +126,6 @@ function DrawerApp() {
   const dragRef = useRef<DragState | null>(null);
   const posRef = useRef<Position | null>(null);
   const suppressClickRef = useRef(false);
-  const sessionVideoRef = useRef<{
-    url: string;
-    videoId: string;
-    nextWindowIndex: number;
-  } | null>(null);
 
   const refreshContext = useCallback(() => {
     setContext(readWhoDunnitContext());
@@ -475,18 +470,11 @@ function DrawerApp() {
     });
 
     const currentUrl = video?.url || window.location.href;
-    const sameSession =
-      sessionVideoRef.current && sessionVideoRef.current.url === currentUrl;
-    const windowIndex = sameSession
-      ? sessionVideoRef.current!.nextWindowIndex
-      : 0;
 
     try {
       const res = await analyzeWindow({
-        video_id: sameSession ? sessionVideoRef.current!.videoId : null,
         title: cleanTitle(video?.title || document.title) || "Browser capture",
         source_url: currentUrl,
-        window_index: windowIndex,
         window_start_sec: Number(Math.max(0, minTs).toFixed(2)),
         window_end_sec: Number(Math.max(minTs, maxTs).toFixed(2)),
         context_note: buildContextNote(),
@@ -504,11 +492,6 @@ function DrawerApp() {
       }
 
       setBackendStatus("online");
-      sessionVideoRef.current = {
-        url: currentUrl,
-        videoId: res.data.video_id,
-        nextWindowIndex: res.data.window_index + 1,
-      };
       setAnalyzedFrameTimestamps(frameTsMap);
       setAnalysisResult(res.data);
 

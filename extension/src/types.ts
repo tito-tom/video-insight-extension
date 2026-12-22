@@ -90,10 +90,8 @@ export type BackendFramePayload = {
 };
 
 export type WindowAnalyzePayload = {
-  video_id?: string | null;
   title: string;
   source_url?: string | null;
-  window_index: number;
   window_start_sec: number;
   window_end_sec: number;
   context_note?: string | null;
@@ -113,8 +111,6 @@ export type ModelsListResponse = {
 
 export type BackendEvent = {
   id: number;
-  video_id: string;
-  window_id: number;
   event_label: string;
   visual_evidence: string;
   start_sec: number;
@@ -124,15 +120,9 @@ export type BackendEvent = {
   self_confidence: number;
   status: EventStatus;
   filter_reason: string | null;
-  overlap_supported: boolean;
-  reviewer_note: string | null;
-  created_at: string;
 };
 
 export type WindowResultOut = {
-  window_id: number;
-  video_id: string;
-  window_index: number;
   start_sec: number;
   end_sec: number;
   is_static: boolean;

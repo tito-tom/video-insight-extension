@@ -1,6 +1,5 @@
 import type {
   BackendApiResponse,
-  BackendEvent,
   CaptureFrameResponse,
   ModelsListResponse,
   SeekWaitResponse,
@@ -309,20 +308,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     backendFetch<WindowResultOut>("/api/v1/windows/analyze", {
       method: "POST",
       body: JSON.stringify(payload),
-    }).then(sendResponse);
-    return true;
-  }
-
-  if (message?.type === "BACKEND_REVIEW_EVENT") {
-    const eventId = Number(message.eventId);
-    const status = String(message.status);
-    const reviewerNote =
-      typeof message.reviewerNote === "string"
-        ? message.reviewerNote
-        : undefined;
-    backendFetch<BackendEvent>(`/api/v1/events/${eventId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ status, reviewer_note: reviewerNote }),
     }).then(sendResponse);
     return true;
   }

@@ -822,66 +822,10 @@
   line-height: 1.3;
 }
 
-.vi-status-badge {
-  flex-shrink: 0;
-  font-size: 9px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 2px 5px;
-  border-radius: 4px;
-  border: 1px solid #3f3f46;
-  color: #d4d4d8;
-}
-
-.vi-status-badge.accepted {
-  background: rgba(34, 197, 94, 0.15);
-  border-color: rgba(34, 197, 94, 0.4);
-  color: #86efac;
-}
-
-.vi-status-badge.needs_review {
-  background: rgba(245, 158, 11, 0.15);
-  border-color: rgba(245, 158, 11, 0.4);
-  color: #fcd34d;
-}
-
-.vi-status-badge.rejected {
-  background: rgba(239, 68, 68, 0.14);
-  border-color: rgba(239, 68, 68, 0.35);
-  color: #fca5a5;
-}
-
-.vi-event-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 10px;
-  color: #a1a1aa;
-  margin-bottom: 4px;
-}
-
-.vi-overlap-pill {
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: rgba(59, 130, 246, 0.18);
-  color: #93c5fd;
-  font-size: 9px;
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
 .vi-event-evidence {
   font-size: 11px;
   color: #d4d4d8;
   line-height: 1.38;
-  margin-bottom: 6px;
-}
-
-.vi-event-reason {
-  font-size: 10px;
-  color: #fcd34d;
   margin-bottom: 6px;
 }
 
@@ -911,40 +855,6 @@
 .vi-frame-id-pill:disabled {
   opacity: 0.45;
   cursor: default;
-}
-
-.vi-review-actions {
-  display: inline-flex;
-  gap: 4px;
-}
-
-.vi-review-btn {
-  padding: 2px 6px;
-  border-radius: 4px;
-  border: 1px solid #3f3f46;
-  background: #27272a;
-  color: #d4d4d8;
-  font-size: 10px;
-  cursor: pointer;
-}
-
-.vi-review-btn.accept:hover:not(:disabled),
-.vi-review-btn.accept.active {
-  background: rgba(34, 197, 94, 0.22);
-  border-color: rgba(34, 197, 94, 0.5);
-  color: #bbf7d0;
-}
-
-.vi-review-btn.reject:hover:not(:disabled),
-.vi-review-btn.reject.active {
-  background: rgba(239, 68, 68, 0.22);
-  border-color: rgba(239, 68, 68, 0.5);
-  color: #fecaca;
-}
-
-.vi-review-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .vi-copy-btn {

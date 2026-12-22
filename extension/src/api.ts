@@ -1,7 +1,5 @@
 import type {
   BackendApiResponse,
-  BackendEvent,
-  EventStatus,
   ModelsListResponse,
   WindowAnalyzePayload,
   WindowResultOut,
@@ -30,17 +28,4 @@ export async function analyzeWindow(
     type: "BACKEND_ANALYZE_WINDOW",
     payload,
   })) as BackendApiResponse<WindowResultOut>;
-}
-
-export async function reviewEvent(
-  eventId: number,
-  status: EventStatus,
-  reviewerNote?: string
-): Promise<BackendApiResponse<BackendEvent>> {
-  return (await chrome.runtime.sendMessage({
-    type: "BACKEND_REVIEW_EVENT",
-    eventId,
-    status,
-    reviewerNote,
-  })) as BackendApiResponse<BackendEvent>;
 }
