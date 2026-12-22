@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -12,11 +13,6 @@ class Settings(BaseSettings):
     vlm_model: str = "nvidia/nemotron-3.5-super-vl:free"
     image_detail: str = "low"
 
-    database_url: str = "sqlite:///./data/videoinsight.db"
-
-    window_sec: float = 20.0
-    stride_sec: float = 15.0
-    frames_per_window: int = 8
     frame_max_width: int = 640
     jpeg_quality: int = 75
     static_diff_threshold: float = 2.5

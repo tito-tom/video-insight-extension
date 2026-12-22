@@ -1,6 +1,5 @@
 import base64
 from dataclasses import dataclass
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -82,60 +81,3 @@ def decode_b64_frames(
             )
         )
     return sampled
-
-
-def extract_windows_from_video(
-    video_path: Path,
-    window_sec: float,
-    stride_sec: float,
-    frames_per_window: int,
-    max_width: int,
-    jpeg_quality: int,
-) -> tuple[float, list[tuple[int, float, float, list[SampledFrame]]]]:
-    cap = cv2.VideoCapture(str(video_path))
-    if not cap.isOpened():
-        raise ValueError("Could not open uploaded video file")
-
-    try:
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        frame_count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
-        duration = frame_count / fps if fps > 0 and frame_count > 0 else 0.0
-        if duration <= 0:
-            raise ValueError("Could not determine video duration or FPS")
-
-        windows: list[tuple[int, float, float, list[SampledFrame]]] = []
-        start = 0.0
-        window_idx = 0
-
-        while start < duration:
-            end = min(start + window_sec, duration)
-            safe_end = max(start, min(end, duration - 0.05))
-            timestamps = np.linspace(start, safe_end, num=max(1, frames_per_window))
-
-            frames: list[SampledFrame] = []
-            for local_id, ts in enumerate(timestamps):
-                cap.set(cv2.CAP_PROP_POS_MSEC, float(ts) * 1000.0)
-                ok, frame_bgr = cap.read()
-                if not ok or frame_bgr is None:
-                    continue
-                resized = _resize_bgr(frame_bgr, max_width)
-                frames.append(
-                    SampledFrame(
-                        frame_id=local_id,
-                        timestamp_sec=round(float(ts), 2),
-                        jpeg_bytes=_encode_jpeg(resized, jpeg_quality),
-                        gray_small=_to_small_gray(resized),
-                    )
-                )
-
-            if frames:
-                windows.append((window_idx, round(start, 2), round(end, 2), frames))
-                window_idx += 1
-
-            if end >= duration:
-                break
-            start += stride_sec
-
-        return round(duration, 2), windows
-    finally:
-        cap.release()

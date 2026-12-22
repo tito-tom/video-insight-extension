@@ -14,7 +14,6 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-install-project
 
 COPY app ./app
-RUN mkdir -p /app/data
 
 ENV PATH="/app/.venv/bin:$PATH"
 
