@@ -326,10 +326,19 @@ function DrawerApp() {
     setOpen((prev) => !prev);
   };
 
-  const resetPosition = () => {
-    posRef.current = null;
-    setPos(null);
-    chrome.storage?.local?.remove(POS_STORAGE_KEY).catch(() => {});
+  const resetExtension = () => {
+    if (busy || analyzing) return;
+    setStartSec(null);
+    setEndSec(null);
+    setFramePreset("rec");
+    setFrames([]);
+    setShowCaptured(false);
+    setSelectedFrameId(null);
+    setAnalysisResult(null);
+    setAnalyzedFrameTimestamps({});
+    setCopiedId(null);
+    setStatusMsg("");
+    setErrorMsg("");
   };
 
   const seekTo = (time: number) => {
@@ -574,15 +583,14 @@ function DrawerApp() {
           </button>
         </span>
         <span className="header-actions">
-          {pos && (
-            <button
-              className="icon-btn"
-              title="Reset position"
-              onClick={resetPosition}
-            >
-              ↺
-            </button>
-          )}
+          <button
+            className="icon-btn"
+            title="Reset timestamps, frames, and question ideas"
+            disabled={busy || analyzing}
+            onClick={resetExtension}
+          >
+            ↺
+          </button>
           <button
             className="icon-btn"
             title="Collapse (Esc)"
