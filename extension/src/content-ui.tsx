@@ -37,6 +37,7 @@ const FALLBACK_MODELS: VlmModelOption[] = [
   { id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", label: "Nemotron 3 Nano Omni (free)" },
   { id: "google/gemma-4-31b-it:free", label: "Gemma 4 31B (free)" },
   { id: "google/gemma-4-26b-a4b-it:free", label: "Gemma 4 26B A4B (free)" },
+  { id: "ollama:qwen2.5vl:3b", label: "Ollama · qwen2.5vl:3b (local)" },
 ];
 const MARGIN = 8;
 const DRAG_THRESHOLD_PX = 4;

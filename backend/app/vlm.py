@@ -93,14 +93,28 @@ def _format_api_error(exc: Exception) -> str:
     return str(exc)
 
 
-def _build_client() -> OpenAI:
+OLLAMA_PREFIX = "ollama:"
+
+
+def _resolve_provider(model_id: str) -> tuple[OpenAI, str, bool, dict | None]:
+    """Return (client, provider_model_name, use_image_detail, extra_body) for API or local Ollama."""
+    if model_id.startswith(OLLAMA_PREFIX):
+        local_model = model_id[len(OLLAMA_PREFIX) :].strip() or settings.ollama_model
+        client = OpenAI(
+            api_key="ollama",
+            base_url=settings.ollama_base_url,
+            timeout=180.0,
+        )
+        return client, local_model, False, {"options": {"num_ctx": settings.ollama_num_ctx}}
+
     if not settings.openai_api_key:
         raise VLMConfigError("OPENAI_API_KEY is not configured in .env")
-    return OpenAI(
+    client = OpenAI(
         api_key=settings.openai_api_key,
         base_url=settings.vlm_base_url or None,
         timeout=90.0,
     )
+    return client, model_id, bool(settings.image_detail), None
 
 
 def _build_user_content(
@@ -169,6 +183,7 @@ def _call_json_fallback(
     frames: list[SampledFrame],
     include_detail: bool,
     context_note: str | None,
+    extra_body: dict | None = None,
 ) -> WindowEventExtraction:
     user_content = _build_user_content(
         window_start_sec,
@@ -185,6 +200,7 @@ def _call_json_fallback(
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_content},
             ],
+            extra_body=extra_body,
         )
     except (BadRequestError, UnprocessableEntityError) as exc:
         if include_detail and settings.image_detail and "detail" in _format_api_error(exc).lower():
@@ -196,6 +212,7 @@ def _call_json_fallback(
                 frames,
                 include_detail=False,
                 context_note=context_note,
+                extra_body=extra_body,
             )
         raise VLMOutputError(f"VLM request rejected: {_format_api_error(exc)}") from exc
     except (RateLimitError, APITimeoutError, APIConnectionError, APIError) as exc:
@@ -227,9 +244,8 @@ def analyze_window_frames(
     context_note: str | None = None,
     model: str | None = None,
 ) -> tuple[WindowEventExtraction, str]:
-    client = _build_client()
-    model_name = (model or "").strip() or settings.vlm_model
-    include_detail = bool(settings.image_detail)
+    requested_model = (model or "").strip() or settings.vlm_model
+    client, model_name, include_detail, extra_body = _resolve_provider(requested_model)
 
     user_content = _build_user_content(
         window_start_sec,
@@ -247,6 +263,7 @@ def analyze_window_frames(
                 {"role": "user", "content": user_content},
             ],
             response_format=WindowEventExtraction,
+            extra_body=extra_body,
         )
     except (LengthFinishReasonError, ContentFilterFinishReasonError) as exc:
         raise VLMOutputError(f"VLM output halted: {exc}") from exc
@@ -262,8 +279,9 @@ def analyze_window_frames(
                 frames,
                 include_detail=False if retry_without_detail else include_detail,
                 context_note=context_note,
+                extra_body=extra_body,
             ),
-            model_name,
+            requested_model,
         )
     except (RateLimitError, APITimeoutError, APIConnectionError, APIError) as exc:
         raise VLMOutputError(f"VLM request failed: {_format_api_error(exc)}") from exc
@@ -275,10 +293,10 @@ def analyze_window_frames(
     if message.refusal:
         raise VLMRefusalError(message.refusal)
     if message.parsed is not None:
-        return message.parsed, model_name
+        return message.parsed, requested_model
 
     if message.content:
-        return _parse_text_extraction(message.content), model_name
+        return _parse_text_extraction(message.content), requested_model
 
     return (
         _call_json_fallback(
@@ -289,6 +307,7 @@ def analyze_window_frames(
             frames,
             include_detail=include_detail,
             context_note=context_note,
+            extra_body=extra_body,
         ),
-        model_name,
+        requested_model,
     )

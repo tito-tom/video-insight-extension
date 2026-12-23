@@ -61,6 +61,13 @@ def list_models() -> ModelsListResponse:
             options.append(ModelOption(id=model_id, label=label))
             seen.add(model_id)
 
+    ollama_id = f"ollama:{settings.ollama_model}"
+    if settings.ollama_base_url and ollama_id not in seen:
+        options.append(
+            ModelOption(id=ollama_id, label=f"Ollama · {settings.ollama_model} (local)")
+        )
+        seen.add(ollama_id)
+
     return ModelsListResponse(default_model=settings.vlm_model, models=options)
 
 
