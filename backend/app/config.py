@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     image_detail: str = "low"
 
     ollama_base_url: str = "http://host.docker.internal:11434/v1"
-    ollama_model: str = "qwen2.5vl:3b"
+    ollama_model: str = "qwen4:35b-a3b"
     ollama_num_ctx: int = 32768
 
     frame_max_width: int = 640

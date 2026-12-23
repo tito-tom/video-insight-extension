@@ -100,8 +100,11 @@ Load the extension in Chrome:
 |---|---|---|
 | `OPENAI_API_KEY` | *(required)* | API key for OpenRouter or your OpenAI-compatible VLM provider |
 | `VLM_BASE_URL` | `https://openrouter.ai/api/v1` | OpenAI-compatible base URL (OpenRouter, Google AI Studio, Ollama, etc.) |
-| `VLM_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | Default model ID preselected in the dropdown |
-| `IMAGE_DETAIL` | `low` | Image detail hint sent to the API (set empty if a provider rejects it) |
+| `VLM_MODEL` | `qwen/qwen4-35b-a3b` | Default cloud model ID preselected in the dropdown |
+| `IMAGE_DETAIL` | `low` | Image detail hint sent to cloud APIs (set empty if a provider rejects it) |
+| `OLLAMA_BASE_URL` | `http://host.docker.internal:11434/v1` | Local Ollama OpenAI-compatible endpoint |
+| `OLLAMA_MODEL` | `qwen4:35b-a3b` | Local Ollama model shown in the dropdown as `Ollama · <model> (local)` |
+| `OLLAMA_NUM_CTX` | `32768` | Context size hint for Ollama requests |
 | `FRAME_MAX_WIDTH` | `640` | Maximum width in pixels when re-encoding frames |
 | `JPEG_QUALITY` | `75` | JPEG compression quality (`1–100`) |
 | `STATIC_DIFF_THRESHOLD` | `2.5` | Mean pixel-diff threshold below which a window is skipped as static |
@@ -115,12 +118,27 @@ Load the extension in Chrome:
   VLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
   VLM_MODEL=gemini-2.5-flash
   ```
-- **Local Ollama:**
-  ```env
-  OPENAI_API_KEY=ollama
-  VLM_BASE_URL=http://host.docker.internal:11434/v1
-  VLM_MODEL=qwen2.5vl
-  ```
+- **Local Ollama on a GPU Lab PC (e.g. RTX 5090, 32 GB VRAM):**
+  Both local Ollama and cloud API models appear in the same **Model** dropdown — no `.env` switching needed.
+  1. Install Ollama and pull `qwen4:35b-a3b`:
+     ```bash
+     curl -fsSL https://ollama.com/install.sh | sh
+     ollama pull qwen4:35b-a3b
+     ```
+  2. Expose Ollama to Docker and increase its context length (Linux systemd):
+     ```bash
+     sudo mkdir -p /etc/systemd/system/ollama.service.d
+     printf "[Service]\nEnvironment=\"OLLAMA_HOST=0.0.0.0\"\nEnvironment=\"OLLAMA_CONTEXT_LENGTH=32768\"\n" | sudo tee /etc/systemd/system/ollama.service.d/override.conf
+     sudo systemctl daemon-reload
+     sudo systemctl restart ollama
+     ```
+  3. Set in `backend/.env` (already the defaults):
+     ```env
+     OLLAMA_BASE_URL=http://host.docker.internal:11434/v1
+     OLLAMA_MODEL=qwen4:35b-a3b
+     OLLAMA_NUM_CTX=32768
+     ```
+  4. Select **`Ollama · qwen4:35b-a3b (local)`** in the extension's **Model** dropdown.
 
 ---
 
